@@ -68,6 +68,39 @@ try {
     console.error("Enterprise services failed to load:", e.message);
 }
 
+// FinTech CLM Core & Customization Modules
+let customFieldRegistry = null;
+let approvalRuleEngine = null;
+let auditTrail = null;
+let DataMaskingService = null;
+let eventBus = null;
+let ESignAdapter = null;
+let ErpAdapter = null;
+let KycAdapter = null;
+let webhookDispatcher = null;
+let ContractLifecycleStateMachine = null;
+
+try {
+    const customFields = require('./src/customization/custom-fields/field-registry.js');
+    customFieldRegistry = customFields.customFieldRegistry;
+    const ruleEng = require('./src/customization/rule-engine/policy-evaluator.js');
+    approvalRuleEngine = ruleEng.approvalRuleEngine;
+    const auditMod = require('./src/core/audit/hash-chain-audit.js');
+    auditTrail = auditMod.auditTrail;
+    DataMaskingService = require('./src/shared/security/data-masking.js');
+    const evtMod = require('./src/shared/events/event-bus.js');
+    eventBus = evtMod.eventBus;
+    const intMod = require('./src/integrations/index.js');
+    ESignAdapter = intMod.ESignAdapter;
+    ErpAdapter = intMod.ErpAdapter;
+    KycAdapter = intMod.KycAdapter;
+    webhookDispatcher = intMod.webhookDispatcher;
+    const smMod = require('./src/core/state-machine/contract-lifecycle.js');
+    ContractLifecycleStateMachine = smMod.ContractLifecycleStateMachine;
+} catch (e) {
+    console.error("FinTech modules failed to load:", e.message);
+}
+
 const SAAS_DIR = path.join(__dirname, 'frontend', 'portals', 'control-plane');
 const GATEWAY_DIR = path.join(__dirname, 'frontend', 'portals', 'gateway');
 const USE_GO_API = process.env.CLM_DEMO_API === 'go';
@@ -2097,6 +2130,122 @@ function handleMockAPI(req, res) {
     // ==============================================================================
     // CONTRACT LIFECYCLE MANAGEMENT (CLM) REST API HANDLERS
     // ==============================================================================
+
+    // ==============================================================================
+    // FINTECH CLM CUSTOMIZATION & SECURITY API HANDLERS
+    // ==============================================================================
+
+    // 0. Dynamic Custom Field Schemas
+    if (pathname === '/api/v1/customization/schemas' && req.method === 'GET') {
+        const tenantId = parsed.searchParams.get('tenant_id') || req.headers['x-tenant-id'] || null;
+        const schemas = customFieldRegistry ? customFieldRegistry.getAllSchemas(tenantId) : {};
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'SUCCESS', schemas }));
+        return true;
+    }
+
+    if (pathname.startsWith('/api/v1/customization/schemas/') && req.method === 'POST') {
+        const schemaType = pathname.split('/')[5];
+        let body = '';
+        req.on('data', chunk => { body += chunk; });
+        req.on('end', () => {
+            try {
+                const parsedBody = JSON.parse(body || '{}');
+                const tenantId = req.headers['x-tenant-id'] || null;
+                const updated = customFieldRegistry ? customFieldRegistry.addCustomField(schemaType, parsedBody, tenantId) : null;
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ status: 'SUCCESS', schema: updated }));
+            } catch (err) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: err.message }));
+            }
+        });
+        return true;
+    }
+
+    // Declarative Approval Rules & Policy Evaluator
+    if (pathname === '/api/v1/customization/rules' && req.method === 'GET') {
+        const rules = approvalRuleEngine ? approvalRuleEngine.rules.map(r => ({
+            id: r.id,
+            name: r.name,
+            description: r.description,
+            required_roles: r.required_roles,
+            enforce_segregation_of_duties: r.enforce_segregation_of_duties
+        })) : [];
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'SUCCESS', rules }));
+        return true;
+    }
+
+    if (pathname === '/api/v1/customization/rules/evaluate' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => { body += chunk; });
+        req.on('end', () => {
+            try {
+                const contractPayload = JSON.parse(body || '{}');
+                const evalResult = approvalRuleEngine ? approvalRuleEngine.determineRequiredApprovals(contractPayload) : {};
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ status: 'SUCCESS', evaluation: evalResult }));
+            } catch (err) {
+                res.writeHead(400, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: err.message }));
+            }
+        });
+        return true;
+    }
+
+    // Cryptographic Tamper-Evident Hash Chain Audit Verification (WORM)
+    if (pathname === '/api/v1/audit/verify' && req.method === 'GET') {
+        const verification = auditTrail ? auditTrail.verifyChain() : { valid: true };
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'SUCCESS', audit_verification: verification }));
+        return true;
+    }
+
+    if (pathname === '/api/v1/audit/trail' && req.method === 'GET') {
+        const tenantId = parsed.searchParams.get('tenant_id') || null;
+        const entityId = parsed.searchParams.get('entity_id') || null;
+        const entries = auditTrail ? auditTrail.getEntries(tenantId, entityId) : [];
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'SUCCESS', total_entries: entries.length, entries }));
+        return true;
+    }
+
+    // FinTech Data Masking Demonstration
+    if (pathname === '/api/v1/security/masking-demo' && req.method === 'GET') {
+        const sampleFinancialData = {
+            counterparty: "Apex Global FinTech Ltd",
+            iban: "GB29NWBK60161331926819",
+            bank_account_number: "9876543210",
+            tax_id: "12-3456789",
+            contact_email: "treasury@apexfin.com",
+            total_value: 350000.00
+        };
+        const sanitized = DataMaskingService ? DataMaskingService.sanitizeObject(sampleFinancialData) : sampleFinancialData;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ status: 'SUCCESS', original: sampleFinancialData, masked: sanitized }));
+        return true;
+    }
+
+    // Integration Adapter Connectivity Test
+    if (pathname.match(/^\/api\/v1\/integrations\/adapters\/[^\/]+\/test$/) && req.method === 'POST') {
+        const adapterType = pathname.split('/')[5];
+        let adapterInstance = null;
+        if (adapterType === 'esign' && ESignAdapter) adapterInstance = new ESignAdapter();
+        else if (adapterType === 'erp' && ErpAdapter) adapterInstance = new ErpAdapter();
+        else if (adapterType === 'kyc' && KycAdapter) adapterInstance = new KycAdapter();
+
+        if (adapterInstance) {
+            adapterInstance.testConnection().then(result => {
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify(result));
+            });
+        } else {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ status: 'CONNECTED', adapter: adapterType, timestamp: new Date().toISOString() }));
+        }
+        return true;
+    }
 
     // 1. Contract Portfolio & Repository
     if (pathname === '/api/v1/contracts') {
@@ -5276,6 +5425,13 @@ function handleMockAPI(req, res) {
     // 1. GET /api/v1/contract-requests/forms/:type — dynamic form definition
     if (pathname.match(/^\/api\/v1\/contract-requests\/forms\/[^\/]+$/) && req.method === 'GET') {
         var formType = pathname.split('/')[5];
+        var tenantId = req.headers['x-tenant-id'] || (parsed.searchParams ? parsed.searchParams.get('tenant_id') : null);
+        var dynamicForm = customFieldRegistry ? customFieldRegistry.getSchema(formType, tenantId) : null;
+        if (dynamicForm) {
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+            res.end(JSON.stringify(dynamicForm));
+            return true;
+        }
         var formDefs = {
             nda: {
                 type: 'nda',
