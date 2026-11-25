@@ -6,6 +6,13 @@
     "private": true,
     "scripts": {
         "start": "node dev-server.js",
+        "enterprise:start": "node server.js",
+        "enterprise:test": "node test-runner.js",
+        "enterprise:test:features": "node test-runner.js",
+        "enterprise:workflow:test": "node workflow-engine.js test",
+        "enterprise:workflow:feature": "node workflow-engine.js feature",
+        "enterprise:workflow:bugfix": "node workflow-engine.js bugfix",
+        "enterprise:workflow:spec": "node workflow-engine.js spec",
         "test": "node scripts/verify_scenarios_a_to_h.js",
         "test:all": "npm test && npm run test:400 && npm run test:corporate && npm run test:lifecycle && npm run test:workflows && npm run test:global && npm run test:v410 && npm run test:400-impl && npm run test:platform",
         "test:400": "node scripts/test_400_features.js",

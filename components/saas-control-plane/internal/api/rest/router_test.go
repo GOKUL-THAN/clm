@@ -7,7 +7,30 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/m2p/clm/pkg/config"
+	"go.uber.org/zap"
 )
+
+func TestHealthAndReadyRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := NewRouter(&Dependencies{
+		Config: &config.ServerConfig{
+			Env: "test",
+		},
+		Logger: zap.NewNop(),
+	})
+
+	for _, path := range []string{"/health", "/ready"} {
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("path=%s status=%d body=%s", path, recorder.Code, recorder.Body.String())
+		}
+		if recorder.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Fatalf("path=%s missing security headers", path)
+		}
+	}
+}
 
 func TestGatewayDeploymentCreateHandlerFailsClosedInProduction(t *testing.T) {
 	gin.SetMode(gin.TestMode)

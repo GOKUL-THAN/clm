@@ -17,6 +17,49 @@ type CloudAccountHandler struct{ service *cloudaccounts.Service }
 func NewCloudAccountHandler(service *cloudaccounts.Service) *CloudAccountHandler {
 	return &CloudAccountHandler{service: service}
 }
+
+func (h *CloudAccountHandler) ProviderSetup(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"providers": []gin.H{
+			{
+				"id":          "aws",
+				"name":        "Amazon Web Services",
+				"recommended": "cross_account_iam_role",
+				"fields":      []string{"role_arn", "external_id", "region"},
+				"setup": []string{
+					"Create a dedicated cross-account IAM role.",
+					"Restrict trust to CLM and the provided External ID.",
+					"Attach only ACM, ELB, Route 53 and discovery permissions needed.",
+					"Do not use root or permanent long-lived user credentials.",
+				},
+			},
+			{
+				"id":          "azure",
+				"name":        "Microsoft Azure",
+				"recommended": "service_principal",
+				"fields":      []string{"tenant_id", "subscription_id", "client_id", "client_secret", "region"},
+				"setup": []string{
+					"Create a dedicated Microsoft Entra application.",
+					"Add the service principal to the target subscription.",
+					"Grant only Certificate Manager, Key Vault and DNS roles needed.",
+					"Rotate the client secret before expiry.",
+				},
+			},
+			{
+				"id":          "gcp",
+				"name":        "Google Cloud Platform",
+				"recommended": "workload_identity_federation",
+				"fields":      []string{"project_id", "workload_identity_pool", "workload_identity_provider", "service_account", "region"},
+				"setup": []string{
+					"Create a dedicated GCP service account.",
+					"Configure Workload Identity Federation where available.",
+					"Grant only Certificate Manager, Cloud DNS and load-balancer roles needed.",
+					"Prefer federation to an uploaded private key in production.",
+				},
+			},
+		},
+	})
+}
 func tenantForRequest(c *gin.Context) (uuid.UUID, bool) {
 	tenantID := middleware.GetTenantID(c)
 	if raw := c.Query("tenant_id"); raw != "" {

@@ -41,16 +41,16 @@ let terminationRunbookEngine = null;
 let tasks6to11Router = null;
 let platformSuiteRouter = null;
 try {
-    playbookEngine = require('./services/playbook-engine');
-    comparisonEngine = require('./services/contract-comparison');
-    obligationRadar = require('./services/obligation-radar');
-    clickwrapEngine = require('./services/clickwrap-engine');
-    riskHeatmapEngine = require('./services/risk-heatmap');
-    counterpartyPortalEngine = require('./services/counterparty-portal');
-    sourcingConverterEngine = require('./services/sourcing-converter');
-    terminationRunbookEngine = require('./services/termination-runbook');
-    try { tasks6to11Router = require('./dev-server-tasks6-11.js'); } catch(e) {}
-    try { platformSuiteRouter = require('./dev-server-platform-suite.js'); } catch(e) {}
+    playbookEngine = require('./src/modules/clauses/services/playbook.js');
+    comparisonEngine = require('./src/modules/clauses/services/comparison.js');
+    obligationRadar = require('./src/modules/obligations/services/radar.js');
+    clickwrapEngine = require('./src/modules/signatures/services/clickwrap.js');
+    riskHeatmapEngine = require('./src/modules/contracts/services/risk.js');
+    counterpartyPortalEngine = require('./src/modules/contracts/services/counterparty.js');
+    sourcingConverterEngine = require('./src/modules/contracts/services/sourcing.js');
+    terminationRunbookEngine = require('./src/modules/contracts/services/termination.js');
+    try { tasks6to11Router = require('./src/modules/contracts/api/tasks-router.js'); } catch(e) {}
+    try { platformSuiteRouter = require('./src/modules/pki/api/platform-suite-router.js'); } catch(e) {}
 } catch (e) {
     console.error("Advanced CLM engines failed to load:", e.message);
 }
@@ -60,16 +60,16 @@ let aiEngine = null;
 let pkiService = null;
 let integrationService = null;
 try {
-    documentEngine = require('./services/document-engine');
-    aiEngine = require('./services/ai-intelligence');
-    pkiService = require('./services/pki-signatures');
-    integrationService = require('./services/integrations');
+    documentEngine = require('./src/modules/contracts/services/document.js');
+    aiEngine = require('./src/modules/compliance/services/ai-safety.js');
+    pkiService = require('./src/modules/signatures/services/pki.js');
+    integrationService = require('./src/modules/integrations/services/integrations.js');
 } catch (e) {
     console.error("Enterprise services failed to load:", e.message);
 }
 
-const SAAS_DIR = path.join(__dirname, 'components', 'saas-control-plane', 'web', 'admin-portal');
-const GATEWAY_DIR = path.join(__dirname, 'components', 'satellite-gateway', 'web', 'gateway-ui');
+const SAAS_DIR = path.join(__dirname, 'frontend', 'portals', 'control-plane');
+const GATEWAY_DIR = path.join(__dirname, 'frontend', 'portals', 'gateway');
 const USE_GO_API = process.env.CLM_DEMO_API === 'go';
 const GO_API_PORT = 8081;
 
@@ -1498,7 +1498,52 @@ function handleMockAPI(req, res) {
     // Health
     if (pathname === '/api/v1/health' || pathname === '/health') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ status: "healthy", version: "4.1.0", mode: "demo", platform: "CLM Enterprise", timestamp: new Date().toISOString() }));
+        const gatewaysOnline = mockSatellites.filter(function(g){ return g.status === 'online' || g.status === 'active'; }).length;
+        const failedDeployments = typeof mockDeployJobs !== 'undefined'
+            ? mockDeployJobs.filter(function(j){ return j.status === 'failed' || j.state === 'failed'; }).length
+            : 0;
+        res.end(JSON.stringify({
+            status: "healthy",
+            version: "4.1.0",
+            mode: "demo",
+            platform: "CLM Enterprise",
+            timestamp: new Date().toISOString(),
+            components: {
+                api: "healthy",
+                certificate_inventory: "healthy",
+                gateway_fleet: gatewaysOnline > 0 ? "healthy" : "degraded",
+                deployment_jobs: failedDeployments > 0 ? "degraded" : "healthy"
+            },
+            metrics: {
+                certificates: mockCerts.length,
+                gateways: mockSatellites.length,
+                gateways_online: gatewaysOnline,
+                failed_deployments: failedDeployments
+            }
+        }));
+        return true;
+    }
+
+    if (pathname === '/api/v1/ready' || pathname === '/ready') {
+        const requiredCollections = [
+            typeof mockCerts !== 'undefined',
+            typeof mockTenants !== 'undefined',
+            typeof mockSatellites !== 'undefined',
+            typeof mockCerts !== 'undefined'
+        ];
+        const ready = requiredCollections.every(Boolean);
+        res.writeHead(ready ? 200 : 503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+            status: ready ? 'ready' : 'not_ready',
+            ready,
+            timestamp: new Date().toISOString(),
+            dependencies: {
+                certificate_inventory: typeof mockCerts !== 'undefined',
+                tenant_registry: typeof mockTenants !== 'undefined',
+                gateway_registry: typeof mockSatellites !== 'undefined',
+                api_handlers: true
+            }
+        }));
         return true;
     }
 
@@ -3142,6 +3187,50 @@ function handleMockAPI(req, res) {
 
     // Cloud Accounts (tenant-scoped)
     if (pathname.startsWith('/api/v1/cloud-accounts')) {
+        if (pathname === '/api/v1/cloud-accounts/providers/setup' && req.method === 'GET') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+                providers: [
+                    {
+                        id:'aws',
+                        name:'Amazon Web Services',
+                        recommended:'cross_account_iam_role',
+                        fields:['role_arn','external_id','region'],
+                        setup:[
+                            'Create a dedicated CLM cross-account IAM role.',
+                            'Restrict the trust policy to the CLM AWS account and expected External ID.',
+                            'Attach only ACM, ELB, Route 53, and discovery permissions required by enabled workflows.',
+                            'Enter the role ARN and External ID; do not upload root access keys.'
+                        ]
+                    },
+                    {
+                        id:'azure',
+                        name:'Microsoft Azure',
+                        recommended:'service_principal',
+                        fields:['tenant_id','subscription_id','client_id','client_secret','region'],
+                        setup:[
+                            'Create a dedicated Microsoft Entra application.',
+                            'Add a service principal to the target subscription.',
+                            'Grant only Certificate Manager, Key Vault and DNS roles required for selected workflows.',
+                            'Enter Tenant ID, Subscription ID, Client ID and Client Secret.'
+                        ]
+                    },
+                    {
+                        id:'gcp',
+                        name:'Google Cloud Platform',
+                        recommended:'workload_identity_federation',
+                        fields:['project_id','workload_identity_pool','workload_identity_provider','service_account','region'],
+                        setup:[
+                            'Create a dedicated GCP service account.',
+                            'Configure Workload Identity Federation instead of uploading a long-lived JSON key.',
+                            'Grant only Certificate Manager, Cloud DNS and load-balancer roles required for enabled workflows.',
+                            'Enter Project ID, Workload Identity Provider and target service account.'
+                        ]
+                    }
+                ]
+            }));
+            return true;
+        }
         if (req.method === 'POST' && pathname.endsWith('/validate')) {
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ valid: true, checks: [
@@ -4132,6 +4221,55 @@ function handleMockAPI(req, res) {
     var certNotifications = global.certNotifications || [];
     var certRenewalQueue = global.certRenewalQueue || [];
 
+    if (pathname === '/api/v1/discovery/scans' && req.method === 'GET') {
+        res.writeHead(200, {'Content-Type':'application/json'});
+        res.end(JSON.stringify({ scans: [{
+            id: 'scan-001', target: '10.125.0.0/16', status: 'completed',
+            scanned_hosts: 256, valid_certificates: mockCerts.length
+        }], total: 1 }));
+        return true;
+    }
+    if (pathname === '/api/v1/ct/logs' && req.method === 'GET') {
+        res.writeHead(200, {'Content-Type':'application/json'});
+        var ctLogs = mockCerts.slice(0, 5).map(function(cert) {
+            return { id: 'ct-'+cert.id, domain: cert.domain, issuer: cert.issuer, status: 'Observed', logged_at: new Date().toISOString() };
+        });
+        res.end(JSON.stringify({ logs: ctLogs, total: ctLogs.length }));
+        return true;
+    }
+    if (pathname === '/api/v1/alerts' && req.method === 'GET') {
+        res.writeHead(200, {'Content-Type':'application/json'});
+        var alerts = mockCerts.filter(function(cert) { return cert.days_left <= 30; }).map(function(cert) {
+            return { id: 'alert-'+cert.id, severity: cert.days_left <= 7 ? 'critical' : 'warning',
+                title: cert.domain+' expires in '+cert.days_left+' days', status: 'active',
+                timestamp: new Date().toISOString(), target: cert.id };
+        });
+        var alertStats = { enabled: true, raised: alerts.length, delivered: Math.max(0, alerts.length - 1), failed: 0, channels: ['email','slack','webhook'], warn_days: 30, critical_days: 7, cooldown: '4h' };
+        res.end(JSON.stringify({ alerts: alerts, total: alerts.length, stats: alertStats }));
+        return true;
+    }
+    if (pathname === '/api/v1/contracts/calendar' && req.method === 'GET') {
+        var calendarEvents = mockContracts.slice(0, 8).map(function(contract) {
+            return {
+                date: contract.renewal_date || contract.effective_date || new Date().toISOString().slice(0, 10),
+                title: contract.title || contract.name || 'Contract event',
+                type: 'renewal',
+                contract_id: contract.id
+            };
+        });
+        mockObligations.forEach(function(obligation) {
+            calendarEvents.push({
+                date: obligation.due_date || new Date().toISOString().slice(0, 10),
+                title: obligation.title || 'Obligation deadline',
+                type: 'payment_milestone',
+                contract_id: obligation.contract_id
+            });
+        });
+        res.writeHead(200, {'Content-Type':'application/json'});
+        res.end(JSON.stringify({ events: calendarEvents, total: calendarEvents.length }));
+        return true;
+    }
+
     // Statistics helper
     function getCertStats() {
         var t=mockCerts.length, a=mockCerts.filter(function(c){return c.status==='active';}).length, e=mockCerts.filter(function(c){return c.status==='expiring_soon'||(c.days_left>0&&c.days_left<=30);}).length, x=mockCerts.filter(function(c){return c.status==='expired'||c.days_left<=0;}).length;
@@ -4185,7 +4323,21 @@ function handleMockAPI(req, res) {
     }
     if (pathname.match(/^\/api\/v1\/certificates\/[^\/]+\/renew$/) && req.method==='POST') {
         var cid=pathname.split('/')[4]; var cert=mockCerts.find(function(c){return c.id===cid;});
-        if (cert) { cert.status='renewing'; cert.renewal_count=(cert.renewal_count||0)+1; }
+        if (!cert) {
+            res.writeHead(404, {'Content-Type':'application/json'});
+            res.end(JSON.stringify({error:'Certificate not found', cert_id:cid}));
+            return true;
+        }
+        var gatewayOnline = mockSatellites.some(function(g) { return g.status === 'online'; });
+        if (!gatewayOnline && cert.target_id) {
+            cert.status='renewal_blocked';
+            cert.lifecycle_state='Renewal blocked';
+            certAuditLog.unshift({id:'ca-'+Date.now(), cert_id:cid, action:'renewal_blocked', actor:'admin@enterprise.internal', tenant_id:cert.tenant_id, timestamp:new Date().toISOString(), details:'Renewal paused because no enrolled gateway is online', result:'blocked', risk_level:'critical'});
+            res.writeHead(409, {'Content-Type':'application/json'});
+            res.end(JSON.stringify({cert_id:cid, status:'renewal_blocked', lifecycle_state:cert.lifecycle_state, reason:'gateway_offline', message:'Active certificate retained while gateway connectivity is restored'}));
+            return true;
+        }
+        cert.status='renewing'; cert.lifecycle_state='Renewal due'; cert.renewal_count=(cert.renewal_count||0)+1;
         certAuditLog.unshift({id:'ca-'+Date.now(), cert_id:cid, action:'renewal_started', actor:'admin@enterprise.internal', actor_role:'cert_admin', timestamp:new Date().toISOString(), details:'Manual renewal initiated for '+(cert?cert.domain:'unknown'), ip_address:'10.125.4.68', result:'success', risk_level:'medium'});
         certRenewalQueue.push({id:'renew-'+Date.now(), cert_id:cid, domain:cert?cert.domain:'unknown', priority:'high', scheduled_at:new Date().toISOString(), status:'in_progress', ca_provider:cert?cert.ca_provider:'letsencrypt', auto_deploy:true, initiated_by:'admin@enterprise.internal', estimated_completion:new Date(Date.now()+3600000).toISOString()});
         res.writeHead(202,{'Content-Type':'application/json'}); res.end(JSON.stringify({cert_id:cid, status:'renewal_started', renewal_id:'renew-'+Date.now(), message:'Certificate renewal process initiated', estimated_completion:new Date(Date.now()+3600000).toISOString()})); return true;
@@ -4221,9 +4373,27 @@ function handleMockAPI(req, res) {
         var cid=pathname.split('/')[4]; var body=''; req.on('data',function(c){body+=c;}); req.on('end',function(){
             var input={}; try{input=JSON.parse(body);}catch(e){}
             var cert=mockCerts.find(function(c){return c.id===cid;});
-            if (cert) cert.last_deployed_at=new Date().toISOString();
-            certAuditLog.unshift({id:'ca-'+Date.now(), cert_id:cid, action:'deployed', actor:'admin@enterprise.internal', actor_role:'cert_admin', timestamp:new Date().toISOString(), details:'Deployed to: '+(input.targets||['target-01']).join(', '), ip_address:'10.125.4.68', result:'success', risk_level:'low'});
-            res.writeHead(202,{'Content-Type':'application/json'}); res.end(JSON.stringify({cert_id:cid, deploy_id:'deploy-'+Date.now(), targets:input.targets||[], status:'deploying', message:'Certificate deployment initiated', estimated_completion:new Date(Date.now()+600000).toISOString()}));
+            var targets=input.targets||[input.target_id||'target-01'];
+            if (!cert) {
+                res.writeHead(404,{'Content-Type':'application/json'});
+                res.end(JSON.stringify({error:'Certificate not found', cert_id:cid}));
+                return;
+            }
+            var gatewayOnline=mockSatellites.some(function(g){return g.status==='online';});
+            var acknowledged=Boolean(input.acknowledged === true || (targets.length && gatewayOnline));
+            if (!acknowledged) {
+                cert.status='deployment_failed';
+                cert.lifecycle_state='Deployment pending';
+                certAuditLog.unshift({id:'ca-'+Date.now(), cert_id:cid, action:'deployment_failed', actor:'admin@enterprise.internal', tenant_id:cert.tenant_id, timestamp:new Date().toISOString(), details:'Deployment retained previous working certificate; target did not acknowledge', result:'failed', risk_level:'critical'});
+                res.writeHead(502,{'Content-Type':'application/json'});
+                res.end(JSON.stringify({cert_id:cid, deploy_id:'deploy-'+Date.now(), targets:targets, status:'deployment_failed', lifecycle_state:cert.lifecycle_state, previous_certificate_retained:true, message:'Target did not acknowledge deployment'}));
+                return;
+            }
+            cert.last_deployed_at=new Date().toISOString();
+            cert.status='active';
+            cert.lifecycle_state='Deployment successful';
+            certAuditLog.unshift({id:'ca-'+Date.now(), cert_id:cid, action:'deployed', actor:'admin@enterprise.internal', actor_role:'cert_admin', tenant_id:cert.tenant_id, timestamp:new Date().toISOString(), details:'Target acknowledged deployment: '+targets.join(', '), ip_address:'10.125.4.68', result:'success', risk_level:'low'});
+            res.writeHead(202,{'Content-Type':'application/json'}); res.end(JSON.stringify({cert_id:cid, deploy_id:'deploy-'+Date.now(), targets:targets, status:'deployment_successful', lifecycle_state:cert.lifecycle_state, acknowledged:true, message:'Target acknowledged deployment'}));
         }); return true;
     }
 
@@ -4443,13 +4613,81 @@ function handleMockAPI(req, res) {
         });
         return true;
     }
+    if (pathname === '/api/v1/certificates/request/readiness' && req.method === 'POST') {
+        let body = ''; req.on('data', c => body += c); req.on('end', () => {
+            let input = {}; try { input = JSON.parse(body); } catch(e) {}
+            const checks = {
+                ca_connection: Boolean(input.ca_account_id),
+                domain_validation: Boolean(input.validation_method),
+                deployment_target: Boolean(input.target_id),
+                approval_policy: input.requires_approval === true ? Boolean(input.approver_id) : true
+            };
+            const missing = Object.keys(checks).filter(key => !checks[key]);
+            res.writeHead(missing.length ? 409 : 200, {'Content-Type':'application/json'});
+            res.end(JSON.stringify({
+                ready:missing.length === 0,
+                lifecycle_state:missing.length ? 'Needs configuration' : 'Request pending',
+                checks,
+                missing,
+                next_action:missing.length ? 'Configure or connect the missing prerequisites' : 'Submit the certificate request'
+            }));
+        });
+        return true;
+    }
     if (pathname === '/api/v1/certificates/issue' && req.method === 'POST') {
         let body = ''; req.on('data', c => body += c); req.on('end', () => {
             let input = {}; try { input = JSON.parse(body); } catch(e) {}
-            const newCert = { id:'cert-'+Date.now(), domain:input.domain||'new.enterprise.internal', subject:'CN='+(input.domain||'new.enterprise.internal'), issuer:input.provider||'DigiCert', sans:input.sans||[], status:'pending', key_algorithm:input.key_algorithm||'RSA', key_size:input.key_size||2048, environment:input.environment||'prod', not_after:new Date(Date.now()+365*86400000).toISOString(), order_id:'order-'+Date.now() };
+            const domain = (input.domain || '').trim();
+            const sans = Array.isArray(input.sans) ? input.sans : [];
+            const readiness = {
+                ca_connection: Boolean(input.provider),
+                domain_validation: Boolean(input.validation_method),
+                deployment_target: Boolean(input.target_id),
+                approval: input.requires_approval ? false : true
+            };
+            const missing = Object.entries(readiness).filter(([,ready]) => !ready).map(([key]) => key);
+            if (!domain || missing.length) {
+                res.writeHead(409, { 'Content-Type':'application/json' });
+                res.end(JSON.stringify({
+                    status:'request_blocked',
+                    lifecycle_state:'Needs configuration',
+                    missing,
+                    message:'Required certificate request prerequisites are missing'
+                }));
+                return;
+            }
+            const newCert = {
+                id:'cert-'+Date.now(),
+                tenant_id: input.tenant_id || 'tenant-enterprise-uat',
+                domain,
+                subject:'CN='+domain,
+                issuer:input.provider||'DigiCert',
+                sans,
+                status:'issued',
+                lifecycle_state:'Issued',
+                source:'manual_request',
+                last_seen_at:new Date().toISOString(),
+                key_algorithm:input.key_algorithm||'RSA',
+                key_size:input.key_size||2048,
+                environment:input.environment||'prod',
+                not_after:new Date(Date.now()+365*86400000).toISOString(),
+                order_id:'order-'+Date.now(),
+                target_id:input.target_id
+            };
             mockCerts.push(newCert);
+            certAuditLog.unshift({
+                id:'ca-'+Date.now(),
+                cert_id:newCert.id,
+                action:'issued',
+                actor:input.actor || 'admin@enterprise.internal',
+                tenant_id:newCert.tenant_id,
+                timestamp:new Date().toISOString(),
+                details:'Certificate request issued by '+(input.provider||'DigiCert'),
+                result:'success',
+                risk_level:'low'
+            });
             res.writeHead(201, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ certificate:newCert, order_id:newCert.order_id, message:'Certificate order submitted' }));
+            res.end(JSON.stringify({ certificate:newCert, order_id:newCert.order_id, lifecycle_state:newCert.lifecycle_state, message:'Certificate issued. Deployment remains pending.' }));
         });
         return true;
     }
@@ -4537,6 +4775,38 @@ function handleMockAPI(req, res) {
             { id:'ep-02', host:'auth.enterprise.internal', port:443, protocol:'https', cert_id:'cert-03', health:'healthy', last_verified:new Date().toISOString() },
             { id:'ep-03', host:'internal-mgmt.local', port:8443, protocol:'https', cert_id:'cert-03', health:'warning', last_verified:new Date(Date.now()-7200000).toISOString() }
         ], total: 3 }));
+        return true;
+    }
+    if (pathname === '/api/v1/inventory/register' && req.method === 'POST') {
+        let body = ''; req.on('data', c => body += c); req.on('end', () => {
+            let input = {}; try { input = JSON.parse(body); } catch(e) {}
+            const now = new Date().toISOString();
+            const cert = {
+                id: input.id || 'cert-'+Date.now(),
+                tenant_id: input.tenant_id || 'tenant-enterprise-uat',
+                domain: input.domain || input.endpoint || 'unknown.internal',
+                subject: input.subject || 'CN='+(input.domain || input.endpoint || 'unknown.internal'),
+                issuer: input.issuer || 'Unknown',
+                sans: input.sans || [],
+                status: input.owner && input.target_id ? 'active' : 'needs_configuration',
+                lifecycle_state: input.owner && input.target_id ? 'Active / Healthy' : 'Needs configuration',
+                source: input.source || 'manual',
+                last_seen_at: now,
+                owner_team: input.owner_team || input.owner || null,
+                target_id: input.target_id || null,
+                environment: input.environment || 'prod',
+                days_left: input.days_left,
+                not_after: input.not_after || null
+            };
+            mockCerts.push(cert);
+            certAuditLog.unshift({
+                id:'ca-'+Date.now(), cert_id:cert.id, action:'inventory_registered',
+                actor:input.actor || 'admin@enterprise.internal', tenant_id:cert.tenant_id,
+                timestamp:now, details:'Registered from '+cert.source, result:'success', risk_level:'low'
+            });
+            res.writeHead(201, {'Content-Type':'application/json'});
+            res.end(JSON.stringify({certificate:cert, managed:Boolean(cert.owner_team && cert.target_id)}));
+        });
         return true;
     }
     if (pathname === '/api/v1/inventory') {

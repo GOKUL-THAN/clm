@@ -8,16 +8,16 @@ import (
 	"github.com/m2p/clm/internal/api/rest/middleware"
 	"github.com/m2p/clm/internal/core"
 	"github.com/m2p/clm/internal/saas/aicontract"
-	"github.com/m2p/clm/internal/saas/contract"
 	"github.com/m2p/clm/internal/saas/approval"
 	"github.com/m2p/clm/internal/saas/cloudaccounts"
+	"github.com/m2p/clm/internal/saas/contract"
 	"github.com/m2p/clm/internal/saas/deploy"
 	"github.com/m2p/clm/internal/saas/identity"
-	"github.com/m2p/clm/internal/saas/onboarding"
-	"github.com/m2p/clm/internal/saas/itsm"
-	"github.com/m2p/clm/internal/saas/risk"
 	"github.com/m2p/clm/internal/saas/integrations"
+	"github.com/m2p/clm/internal/saas/itsm"
+	"github.com/m2p/clm/internal/saas/onboarding"
 	"github.com/m2p/clm/internal/saas/organization"
+	"github.com/m2p/clm/internal/saas/risk"
 	"github.com/m2p/clm/internal/saas/sso"
 	"github.com/m2p/clm/internal/saas/tenant"
 	"github.com/m2p/clm/internal/saas/users"
@@ -28,25 +28,25 @@ import (
 
 // Dependencies groups all service dependencies for the router.
 type Dependencies struct {
-	UserService         *users.Service
-	TenantService       *tenant.Service
-	SSOService          *sso.Service
-	DeployService       *deploy.Service
-	CloudAccountService *cloudaccounts.Service
-	AuditService        *auditservice.Service
-	IdentityService     *identity.Service
-	ApprovalEngine      *approval.Engine
-	OnboardingService   *onboarding.Service
+	UserService           *users.Service
+	TenantService         *tenant.Service
+	SSOService            *sso.Service
+	DeployService         *deploy.Service
+	CloudAccountService   *cloudaccounts.Service
+	AuditService          *auditservice.Service
+	IdentityService       *identity.Service
+	ApprovalEngine        *approval.Engine
+	OnboardingService     *onboarding.Service
 	ITSMController        *itsm.ITSMController
 	RiskController        *risk.RiskController
 	IntegrationController *integrations.IntegrationController
 	DepartmentController  *organization.DepartmentController
 	ContractService       contract.Service
 	AIContractService     aicontract.Service
-	SatelliteRepo       core.SatelliteRepository
-	CertRepo            core.CertificateRepository
-	Config              *config.ServerConfig
-	Logger              *zap.Logger
+	SatelliteRepo         core.SatelliteRepository
+	CertRepo              core.CertificateRepository
+	Config                *config.ServerConfig
+	Logger                *zap.Logger
 }
 
 // NewRouter creates and configures the gin router with all routes.
@@ -58,10 +58,18 @@ func NewRouter(deps *Dependencies) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.Use(middleware.RequestLogger(deps.Logger))
+	r.Use(middleware.SecurityHeaders())
 
 	// Health check
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok", "service": "clm-saas-control-plane"})
+	})
+	r.GET("/ready", func(c *gin.Context) {
+		c.JSON(200, gin.H{
+			"status":  "ready",
+			"ready":   true,
+			"service": "clm-saas-control-plane",
+		})
 	})
 
 	// Public routes — auth
@@ -224,6 +232,7 @@ func NewRouter(deps *Dependencies) *gin.Engine {
 		if deps.CloudAccountService != nil {
 			cloudHandler := handlers.NewCloudAccountHandler(deps.CloudAccountService)
 			cloud := api.Group("/cloud-accounts", middleware.RoleRequired("super_admin", "admin", "tenant_admin"))
+			cloud.GET("/providers/setup", cloudHandler.ProviderSetup)
 			cloud.POST("", cloudHandler.Create)
 			cloud.GET("", cloudHandler.List)
 			cloud.GET("/:id", cloudHandler.Get)

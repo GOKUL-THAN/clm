@@ -2,7 +2,7 @@
  * Master Registry for all 400 CLM Enterprise Features
  */
 const path = require('path');
-const domainEngine = require('../services/domain-engine');
+const domainEngine = require('../src/modules/contracts/services/domain.js');
 
 const masterFeatures = [
   {

@@ -8,17 +8,17 @@
  */
 
 const assert = require('assert');
-const playbookEngine = require('../services/playbook-engine');
-const comparisonEngine = require('../services/contract-comparison');
-const obligationRadar = require('../services/obligation-radar');
-const clickwrapEngine = require('../services/clickwrap-engine');
-const documentEngine = require('../services/document-engine');
-const pkiService = require('../services/pki-signatures');
-const integrationService = require('../services/integrations');
-const riskHeatmapEngine = require('../services/risk-heatmap');
-const counterpartyPortalEngine = require('../services/counterparty-portal');
-const sourcingConverterEngine = require('../services/sourcing-converter');
-const terminationRunbookEngine = require('../services/termination-runbook');
+const playbookEngine = require('../backend/services/playbook-engine');
+const comparisonEngine = require('../backend/services/contract-comparison');
+const obligationRadar = require('../backend/services/obligation-radar');
+const clickwrapEngine = require('../backend/services/clickwrap-engine');
+const documentEngine = require('../backend/services/document-engine');
+const pkiService = require('../backend/services/pki-signatures');
+const integrationService = require('../backend/services/integrations');
+const riskHeatmapEngine = require('../backend/services/risk-heatmap');
+const counterpartyPortalEngine = require('../backend/services/counterparty-portal');
+const sourcingConverterEngine = require('../backend/services/sourcing-converter');
+const terminationRunbookEngine = require('../backend/services/termination-runbook');
 
 console.log("==============================================================================");
 console.log("TESTING GLOBAL ENTERPRISE CLM ADVANCED CAPABILITY SUITE");
