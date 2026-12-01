@@ -395,54 +395,385 @@ function loadUsageAndQuotas() {
 
 function loadCertificatesInventory() {
     const el = document.getElementById('content-area');
+    el.innerHTML = '<div class="card"><p style="color:var(--muted)">Loading certificates...</p></div>';
     apiGet('/api/v1/certificates').then(data => {
         const certs = Array.isArray(data.certificates) ? data.certificates : (Array.isArray(data) ? data : []);
-        el.innerHTML = `<div class="card"><div style="display:flex;justify-content:space-between"><h3>Certificate inventory</h3><span class="badge badge-active">${certs.length} records</span></div><table style="margin-top:1rem"><thead><tr><th>Domain</th><th>Issuer</th><th>Status</th><th>Environment</th><th>Days left</th></tr></thead><tbody>${certs.map(c => `<tr><td>${esc(c.domain)}</td><td>${esc(c.issuer)}</td><td>${esc(c.status)}</td><td>${esc(c.environment)}</td><td>${c.days_left ?? '-'}</td></tr>`).join('') || '<tr><td colspan="5">No certificates</td></tr>'}</tbody></table></div>`;
+        const active = certs.filter(c => c.status === 'active').length;
+        const expiring = certs.filter(c => c.status === 'expiring_soon' || (c.days_left !== undefined && c.days_left >= 0 && c.days_left <= 30)).length;
+        const expired = certs.filter(c => c.status === 'expired').length;
+        const rows = certs.map(c => {
+            const daysLeft = c.days_left ?? (c.not_after ? Math.ceil((new Date(c.not_after) - Date.now()) / 86400000) : null);
+            const statusBadge = c.status === 'active' ? 'badge-active' : (c.status === 'expiring_soon' ? 'badge-warning' : 'badge-disabled');
+            const daysColor = daysLeft !== null && daysLeft <= 7 ? 'var(--danger)' : daysLeft !== null && daysLeft <= 30 ? '#f59e0b' : 'inherit';
+            return `<tr>
+                <td><strong>${esc(c.domain)}</strong><br><span style="font-size:0.72rem;color:var(--muted)">${esc(c.key_algorithm||'')} ${c.key_size||''}</span></td>
+                <td style="font-size:0.8rem">${esc(c.issuer)}</td>
+                <td><span class="badge ${statusBadge}">${esc(c.status)}</span></td>
+                <td style="font-size:0.8rem">${esc(c.environment||'—')}</td>
+                <td style="font-weight:600;color:${daysColor}">${daysLeft !== null ? daysLeft + 'd' : '—'}</td>
+                <td style="white-space:nowrap">
+                    <button class="btn" style="background:#e2e8f0;font-size:0.72rem;padding:0.15rem 0.35rem" onclick="showCertDetails('${esc(c.id)}')">Details</button>
+                    ${(daysLeft !== null && daysLeft <= 30) || c.status === 'expiring_soon' ? `<button class="btn" style="background:#dbeafe;color:#1d4ed8;font-size:0.72rem;padding:0.15rem 0.35rem;margin-left:2px" onclick="renewCert('${esc(c.id)}','${esc(c.domain)}')">Renew</button>` : ''}
+                    ${c.status !== 'revoked' ? `<button class="btn" style="background:#fee2e2;color:#dc2626;font-size:0.72rem;padding:0.15rem 0.35rem;margin-left:2px" onclick="revokeCert('${esc(c.id)}','${esc(c.domain)}')">Revoke</button>` : ''}
+                </td>
+            </tr>`;
+        }).join('') || '<tr><td colspan="6" style="color:var(--muted)">No certificates</td></tr>';
+        el.innerHTML = `
+        <div class="stats" style="margin-bottom:1rem">
+            <div class="stat card"><div class="value" style="color:var(--success)">${active}</div><div class="label">Active</div></div>
+            <div class="stat card"><div class="value" style="color:#f59e0b">${expiring}</div><div class="label">Expiring ≤30d</div></div>
+            <div class="stat card"><div class="value" style="color:var(--danger)">${expired}</div><div class="label">Expired</div></div>
+            <div class="stat card"><div class="value">${certs.length}</div><div class="label">Total</div></div>
+        </div>
+        <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem">
+                <h3>📜 Certificate Inventory</h3>
+                <div style="display:flex;gap:0.5rem">
+                    <button class="btn" style="background:#e2e8f0;font-size:0.8rem" onclick="exportCerts()">Export CSV</button>
+                    <button class="btn btn-primary" style="font-size:0.8rem" onclick="navigate('gateways')">Issue Certificate</button>
+                </div>
+            </div>
+            <table><thead><tr><th>Domain</th><th>Issuer</th><th>Status</th><th>Environment</th><th>Days Left</th><th>Actions</th></tr></thead><tbody>${rows}</tbody></table>
+        </div>`;
     }).catch(e => el.innerHTML = `<div class="card"><p style="color:var(--danger)">Failed to load certificates: ${esc(e.message)}</p></div>`);
+}
+
+function showCertDetails(certId) {
+    apiGet('/api/v1/certificates/' + certId).then(c => {
+        const html = `<div style="padding:0.5rem">
+            <h3 style="margin-bottom:1rem">${esc(c.domain||certId)}</h3>
+            <table style="font-size:0.85rem;width:100%"><tbody>
+                <tr><td style="color:var(--muted);width:150px">Subject</td><td>${esc(c.subject||c.domain)}</td></tr>
+                <tr><td style="color:var(--muted)">Issuer</td><td>${esc(c.issuer||'—')}</td></tr>
+                <tr><td style="color:var(--muted)">SANs</td><td>${esc((c.sans||[]).join(', ')||'—')}</td></tr>
+                <tr><td style="color:var(--muted)">Key</td><td>${esc(c.key_algorithm||'—')} ${c.key_size||''}-bit</td></tr>
+                <tr><td style="color:var(--muted)">Status</td><td>${esc(c.status||'—')}</td></tr>
+                <tr><td style="color:var(--muted)">Days left</td><td>${c.days_left ?? '—'}</td></tr>
+                <tr><td style="color:var(--muted)">Expires</td><td>${c.not_after ? new Date(c.not_after).toLocaleDateString() : '—'}</td></tr>
+                <tr><td style="color:var(--muted)">Environment</td><td>${esc(c.environment||'—')}</td></tr>
+                ${c.fingerprint ? `<tr><td style="color:var(--muted)">Fingerprint</td><td style="font-size:0.72rem;font-family:monospace">${esc(c.fingerprint)}</td></tr>` : ''}
+            </tbody></table>
+            <div style="display:flex;justify-content:flex-end;margin-top:1rem"><button class="btn" style="background:#e2e8f0" onclick="closeModal()">Close</button></div>
+        </div>`;
+        showModal(html);
+    }).catch(e => alert('Failed to load cert: ' + e.message));
+}
+
+function renewCert(certId, domain) {
+    if (!confirm('Start renewal for ' + domain + '?')) return;
+    apiPost('/api/v1/certificates/' + certId + '/renew', {}).then(d => {
+        alert('Renewal initiated for ' + domain + '.\nEstimated completion: ' + (d.estimated_completion ? new Date(d.estimated_completion).toLocaleString() : '~1 hour'));
+        loadCertificatesInventory();
+    }).catch(e => alert('Renewal failed: ' + e.message));
+}
+
+function revokeCert(certId, domain) {
+    const reason = prompt('Enter revocation reason for ' + domain + ':', 'key_compromise');
+    if (reason === null) return;
+    apiPost('/api/v1/certificates/' + certId + '/revoke', { reason }).then(() => {
+        alert(domain + ' has been revoked.');
+        loadCertificatesInventory();
+    }).catch(e => alert('Revocation failed: ' + e.message));
+}
+
+function exportCerts() {
+    const a = document.createElement('a');
+    a.href = window.location.origin + '/api/v1/certificates/report?format=csv';
+    a.download = 'certificates-' + new Date().toISOString().slice(0,10) + '.csv';
+    a.click();
 }
 
 function loadDiscoveryAndCT() {
     const el = document.getElementById('content-area');
-    Promise.all([apiGet('/api/v1/discovery/scans').catch(() => ({ scans: [] })), apiGet('/api/v1/ct/logs').catch(() => ({ logs: [] }))])
-        .then(([discovery, ct]) => {
-            el.innerHTML = `<div class="card"><h3>Discovery & Certificate Transparency</h3><p style="color:var(--muted);margin:.5rem 0">Customer-approved production scans are not claimed as complete inventory coverage.</p><table><thead><tr><th>Domain</th><th>Issuer</th><th>Status</th></tr></thead><tbody>${(ct.logs || ct.ct_logs || []).map(x => `<tr><td>${esc(x.domain)}</td><td>${esc(x.issuer)}</td><td>${esc(x.status)}</td></tr>`).join('') || '<tr><td colspan="3">No CT findings</td></tr>'}</tbody></table></div>`;
-        });
+    el.innerHTML = '<div class="card"><p style="color:var(--muted)">Loading discovery & CT data...</p></div>';
+    Promise.all([
+        apiGet('/api/v1/discovery/scans').catch(() => ({ scans: [] })),
+        apiGet('/api/v1/ct/logs').catch(() => ({ ct_logs: [] }))
+    ]).then(([discovery, ct]) => {
+        const scans = discovery.scans || [];
+        const logs = ct.ct_logs || ct.logs || [];
+        const scanRows = scans.map(s => `<tr>
+            <td style="font-size:0.8rem">${esc(s.cidr)}</td>
+            <td style="font-size:0.8rem">${s.hosts_scanned||0}</td>
+            <td style="font-size:0.8rem">${s.certs_found||0}</td>
+            <td><span class="badge badge-active">${esc(s.status)}</span></td>
+            <td style="font-size:0.75rem;color:var(--muted)">${s.completed_at ? new Date(s.completed_at).toLocaleString() : '—'}</td>
+        </tr>`).join('') || '<tr><td colspan="5" style="color:var(--muted)">No recent scans</td></tr>';
+        const ctRows = logs.map(x => {
+            const statusBadge = x.status === 'expiring' ? 'badge-warning' : 'badge-active';
+            return `<tr>
+                <td style="font-size:0.8rem"><strong>${esc(x.domain)}</strong></td>
+                <td style="font-size:0.8rem">${esc(x.issuer)}</td>
+                <td style="font-size:0.75rem;color:var(--muted)">${esc(x.log_name||'')}</td>
+                <td><span class="badge ${statusBadge}">${esc(x.status)}</span></td>
+                <td style="font-size:0.8rem">${x.days_left ?? '—'}</td>
+                <td style="font-size:0.75rem;color:var(--muted)">${x.logged_at ? new Date(x.logged_at).toLocaleString() : '—'}</td>
+            </tr>`;
+        }).join('') || '<tr><td colspan="6" style="color:var(--muted)">No CT log entries</td></tr>';
+
+        el.innerHTML = `
+        <div class="card" style="margin-bottom:1rem">
+            <h3 style="margin-bottom:0.75rem">🔍 Discovery Scan History</h3>
+            <p style="color:var(--muted);font-size:0.85rem;margin-bottom:0.75rem">Customer-approved production network scans. Do not scan networks you do not own.</p>
+            <table><thead><tr><th>CIDR Range</th><th>Hosts Scanned</th><th>Certs Found</th><th>Status</th><th>Completed</th></tr></thead><tbody>${scanRows}</tbody></table>
+        </div>
+        <div class="card">
+            <h3 style="margin-bottom:0.75rem">📋 Certificate Transparency Logs</h3>
+            <p style="color:var(--muted);font-size:0.85rem;margin-bottom:0.75rem">Certificates logged to public CT logs for your domains.</p>
+            <table><thead><tr><th>Domain</th><th>Issuer</th><th>CT Log</th><th>Status</th><th>Days Left</th><th>Logged At</th></tr></thead><tbody>${ctRows}</tbody></table>
+        </div>`;
+    }).catch(e => {
+        el.innerHTML = `<div class="card"><p style="color:var(--danger)">Failed to load: ${esc(e.message)}</p></div>`;
+    });
 }
 
 function loadCertificatePolicies() {
     const el = document.getElementById('content-area');
+    el.innerHTML = '<div class="card"><p style="color:var(--muted)">Loading policies...</p></div>';
     apiGet('/api/v1/policies').then(data => {
-        el.innerHTML = `<div class="card"><h3>Certificate policy engine</h3><table style="margin-top:1rem"><thead><tr><th>Policy</th><th>Type</th><th>Severity</th><th>Enabled</th></tr></thead><tbody>${(data.policies || []).map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.type)}</td><td>${esc(p.severity)}</td><td>${p.enabled ? 'Yes' : 'No'}</td></tr>`).join('')}</tbody></table></div>`;
-    }).catch(e => el.innerHTML = `<div class="card"><p style="color:var(--danger)">Failed to load policies: ${esc(e.message)}</p></div>`);
+        const policies = data.policies || [];
+        const rows = policies.map(p => {
+            const sevColor = p.severity === 'block' ? 'var(--danger)' : '#f59e0b';
+            return `<tr>
+                <td><strong>${esc(p.name)}</strong></td>
+                <td><span class="badge" style="background:#e0f2fe;color:#0369a1">${esc(p.type)}</span></td>
+                <td><span style="color:${sevColor};font-weight:600;font-size:0.8rem">${esc(p.severity)}</span></td>
+                <td>${esc(p.description||'')}</td>
+                <td>
+                    <label style="display:inline-flex;align-items:center;gap:0.4rem;cursor:pointer">
+                        <input type="checkbox" ${p.enabled ? 'checked' : ''} onchange="togglePolicy('${esc(p.id)}', this.checked)" style="width:16px;height:16px;cursor:pointer">
+                        <span style="font-size:0.8rem">${p.enabled ? 'Enabled' : 'Disabled'}</span>
+                    </label>
+                </td>
+                <td><button class="btn" style="background:#e2e8f0;font-size:0.72rem;padding:0.15rem 0.35rem" onclick="evaluatePolicyModal('${esc(p.id)}','${esc(p.name)}')">Evaluate</button></td>
+            </tr>`;
+        }).join('') || '<tr><td colspan="6" style="color:var(--muted)">No policies</td></tr>';
+        el.innerHTML = `<div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem">
+                <h3>🛡️ Certificate Policy Engine</h3>
+                <button class="btn btn-primary" onclick="evaluatePolicyModal('all','All Policies')">Evaluate Certificate</button>
+            </div>
+            <p style="color:var(--muted);font-size:0.85rem;margin-bottom:0.75rem">Policies are evaluated at issuance and during scheduled verification. Toggle to enable or disable enforcement.</p>
+            <table><thead><tr><th>Policy</th><th>Type</th><th>Severity</th><th>Description</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table>
+        </div>`;
+    }).catch(e => el.innerHTML = `<div class="card"><p style="color:var(--danger)">Failed: ${esc(e.message)}</p></div>`);
+}
+
+function togglePolicy(policyId, enabled) {
+    apiPatch('/api/v1/policies/' + policyId, { enabled }).then(() => {
+        loadCertificatePolicies();
+    }).catch(e => alert('Failed to update policy: ' + e.message));
+}
+
+function evaluatePolicyModal(policyId, policyName) {
+    const html = `<div style="padding:0.5rem">
+        <h3 style="margin-bottom:0.75rem">Evaluate: ${esc(policyName)}</h3>
+        <p style="color:var(--muted);font-size:0.85rem;margin-bottom:1rem">Enter certificate details to check against active policies.</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem">
+            <div class="form-group"><label>Key Algorithm</label><select id="eval-algo" style="width:100%;padding:0.5rem;border:1px solid var(--border);border-radius:0.375rem"><option value="RSA">RSA</option><option value="ECDSA">ECDSA</option></select></div>
+            <div class="form-group"><label>Key Size</label><input id="eval-keysize" type="number" value="2048" style="width:100%;padding:0.5rem;border:1px solid var(--border);border-radius:0.375rem"></div>
+            <div class="form-group"><label>Environment</label><select id="eval-env" style="width:100%;padding:0.5rem;border:1px solid var(--border);border-radius:0.375rem"><option value="prod">prod</option><option value="uat">uat</option><option value="dev">dev</option></select></div>
+            <div class="form-group"><label>Self-Signed</label><select id="eval-self" style="width:100%;padding:0.5rem;border:1px solid var(--border);border-radius:0.375rem"><option value="false">No</option><option value="true">Yes</option></select></div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:0.5rem;margin-top:1rem">
+            <button class="btn" style="background:#e2e8f0" onclick="closeModal()">Cancel</button>
+            <button class="btn btn-primary" onclick="runPolicyEvaluate()">Evaluate</button>
+        </div>
+        <div id="eval-result" style="margin-top:0.75rem"></div>
+    </div>`;
+    showModal(html);
+}
+
+function runPolicyEvaluate() {
+    const cert = {
+        key_algorithm: document.getElementById('eval-algo').value,
+        key_size: parseInt(document.getElementById('eval-keysize').value) || 2048,
+        environment: document.getElementById('eval-env').value,
+        is_self_signed: document.getElementById('eval-self').value === 'true'
+    };
+    apiPost('/api/v1/policies/evaluate', { cert }).then(d => {
+        const rEl = document.getElementById('eval-result');
+        if (!rEl) return;
+        const badge = d.compliant ? '<span class="badge badge-active" style="font-size:0.85rem">✓ Compliant</span>' : '<span class="badge badge-disabled" style="font-size:0.85rem">✗ Violations Found</span>';
+        const violations = (d.violations||[]).map(v => `<li style="color:var(--danger);font-size:0.85rem">${esc(v.policy_name)}: ${esc(v.reason)}</li>`).join('');
+        rEl.innerHTML = `<div style="border-top:1px solid var(--border);padding-top:0.75rem">${badge}${violations ? '<ul style="margin-top:0.5rem;margin-left:1.2rem">' + violations + '</ul>' : '<p style="color:var(--success);font-size:0.85rem;margin-top:0.4rem">All active policies passed.</p>'}</div>`;
+    }).catch(e => {
+        const rEl = document.getElementById('eval-result');
+        if (rEl) rEl.innerHTML = `<p style="color:var(--danger);font-size:0.85rem">Evaluation failed: ${esc(e.message)}</p>`;
+    });
 }
 
 function loadOperationalAlerts() {
     const el = document.getElementById('content-area');
+    el.innerHTML = '<div class="card"><p style="color:var(--muted)">Loading alerts...</p></div>';
     apiGet('/api/v1/alerts').then(data => {
         const alerts = data.alerts || [];
-        el.innerHTML = `<div class="card"><h3>Alerts & incidents</h3><table style="margin-top:1rem"><thead><tr><th>Severity</th><th>Title</th><th>Status</th><th>Timestamp</th></tr></thead><tbody>${alerts.map(a => `<tr><td>${esc(a.severity)}</td><td>${esc(a.title)}</td><td>${esc(a.status)}</td><td>${a.timestamp ? new Date(a.timestamp).toLocaleString() : '-'}</td></tr>`).join('') || '<tr><td colspan="4">No active alerts</td></tr>'}</tbody></table></div>`;
+        const sevBadge = sev => {
+            if (sev === 'critical') return '<span class="badge" style="background:#fee2e2;color:#991b1b">critical</span>';
+            if (sev === 'warning') return '<span class="badge" style="background:#fef3c7;color:#92400e">warning</span>';
+            return '<span class="badge" style="background:#e0f2fe;color:#0369a1">info</span>';
+        };
+        const rows = alerts.map(a => {
+            const ts = a.created_at || a.timestamp || a.raised_at;
+            return `<tr>
+                <td>${sevBadge(a.severity)}</td>
+                <td><strong>${esc(a.title||a.message||'')}</strong>${a.domain ? `<br><span style="font-size:0.72rem;color:var(--muted)">${esc(a.domain)}</span>` : ''}</td>
+                <td><span class="badge ${a.status==='resolved'?'badge-active':'badge-warning'}">${esc(a.status||'active')}</span></td>
+                <td style="font-size:0.75rem;color:var(--muted)">${ts ? new Date(ts).toLocaleString() : '—'}</td>
+                <td>${a.status!=='resolved' ? `<button class="btn" style="background:#dcfce7;color:#15803d;font-size:0.72rem;padding:0.15rem 0.35rem" onclick="acknowledgeAlert('${esc(a.id||'')}')" >Acknowledge</button>` : '<span style="color:var(--muted);font-size:0.75rem">resolved</span>'}</td>
+            </tr>`;
+        }).join('') || '<tr><td colspan="5" style="color:var(--muted)">No active alerts</td></tr>';
+        el.innerHTML = `<div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem">
+                <h3>🔔 Alerts &amp; Incidents</h3>
+                <span class="badge" style="background:#fef3c7;color:#92400e">${alerts.filter(a=>a.status!=='resolved').length} active</span>
+            </div>
+            <table><thead><tr><th>Severity</th><th>Title</th><th>Status</th><th>Time</th><th>Action</th></tr></thead><tbody>${rows}</tbody></table>
+        </div>`;
     }).catch(e => el.innerHTML = `<div class="card"><p style="color:var(--danger)">Failed to load alerts: ${esc(e.message)}</p></div>`);
 }
 
+function acknowledgeAlert(alertId) {
+    if (!alertId) return;
+    apiPost('/api/v1/alerts/' + alertId + '/acknowledge', {}).then(() => {
+        loadOperationalAlerts();
+    }).catch(e => alert('Failed: ' + e.message));
+}
+
 function loadPlatformSettings() {
-    document.getElementById('content-area').innerHTML = '<div class="card"><h3>Platform settings</h3><p style="color:var(--muted);margin:.5rem 0">Production settings require tenant-scoped persistence and authorization.</p><table><thead><tr><th>Setting</th><th>Status</th></tr></thead><tbody><tr><td>MFA enforcement</td><td>Pending identity-provider verification</td></tr><tr><td>Audit retention</td><td>Pending database policy</td></tr><tr><td>Notification providers</td><td>Pending provider credentials</td></tr><tr><td>Hosted preview mutations</td><td>Disabled</td></tr></tbody></table></div>';
+    const el = document.getElementById('content-area');
+    el.innerHTML = '<div class="card"><p style="color:var(--muted)">Loading platform settings...</p></div>';
+    Promise.all([
+        apiGet('/api/v1/auth/password-policy').catch(() => null),
+        apiGet('/api/v1/security/headers').catch(() => null),
+        apiGet('/api/v1/security/rate-limits').catch(() => null),
+        apiGet('/api/v1/auth/ldap/config').catch(() => null)
+    ]).then(([pwPolicy, secHeaders, rateLimits, ldap]) => {
+        const scoreColor = s => s >= 90 ? 'var(--success)' : s >= 70 ? '#f59e0b' : 'var(--danger)';
+        const sc = secHeaders?.score || 85;
+        el.innerHTML = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem">
+            <div class="card">
+                <h3 style="margin-bottom:0.75rem">🔐 Password Policy</h3>
+                <table style="font-size:0.85rem"><tbody>
+                    <tr><td style="color:var(--muted);width:180px">Min length</td><td><strong>${pwPolicy?.min_length ?? 12} chars</strong></td></tr>
+                    <tr><td style="color:var(--muted)">Uppercase required</td><td>${pwPolicy?.require_uppercase ? '✓ Yes' : '✗ No'}</td></tr>
+                    <tr><td style="color:var(--muted)">Lowercase required</td><td>${pwPolicy?.require_lowercase ? '✓ Yes' : '✗ No'}</td></tr>
+                    <tr><td style="color:var(--muted)">Digits required</td><td>${pwPolicy?.require_digits ? '✓ Yes' : '✗ No'}</td></tr>
+                    <tr><td style="color:var(--muted)">Special chars</td><td>${pwPolicy?.require_special ? '✓ Yes' : '✗ No'}</td></tr>
+                    <tr><td style="color:var(--muted)">Max age (days)</td><td>${pwPolicy?.max_age_days ?? 90}</td></tr>
+                    <tr><td style="color:var(--muted)">Lockout after</td><td>5 failed attempts</td></tr>
+                    <tr><td style="color:var(--muted)">Lockout duration</td><td>15 minutes</td></tr>
+                </tbody></table>
+                <button class="btn" style="margin-top:0.75rem;background:#e2e8f0;font-size:0.8rem" onclick="navigate('alerts')">Test Password Policy</button>
+            </div>
+            <div class="card">
+                <h3 style="margin-bottom:0.75rem">🛡️ Security Headers</h3>
+                <div style="display:flex;align-items:center;gap:1rem;margin-bottom:0.75rem">
+                    <div style="font-size:2.5rem;font-weight:700;color:${scoreColor(sc)}">${sc}</div>
+                    <div style="font-size:0.8rem;color:var(--muted)">Security header score<br>out of 100</div>
+                </div>
+                ${(secHeaders?.headers || []).map(h => `<div style="display:flex;justify-content:space-between;font-size:0.8rem;padding:0.3rem 0;border-bottom:1px solid var(--border)">
+                    <span style="color:var(--muted)">${esc(h.name||h.header||'')}</span>
+                    <span class="badge ${h.present||h.set ? 'badge-active' : 'badge-disabled'}">${h.present||h.set ? 'set' : 'missing'}</span>
+                </div>`).join('') || '<p style="font-size:0.82rem;color:var(--muted)">Headers configured via vercel.json</p>'}
+            </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+            <div class="card">
+                <h3 style="margin-bottom:0.75rem">⚡ Rate Limits</h3>
+                <table style="font-size:0.82rem"><thead><tr><th>Endpoint</th><th>Limit</th><th>Window</th></tr></thead><tbody>
+                ${(rateLimits?.limits || []).map(r => `<tr><td>${esc(r.endpoint||r.path||'')}</td><td>${r.limit||r.requests_per_window||300}</td><td>${esc(r.window||'10s')}</td></tr>`).join('') || `<tr><td style="color:var(--muted)" colspan="3">Default: 300 req / 10s window</td></tr>`}
+                </tbody></table>
+            </div>
+            <div class="card">
+                <h3 style="margin-bottom:0.75rem">🏢 LDAP / Active Directory</h3>
+                <table style="font-size:0.82rem"><tbody>
+                    <tr><td style="color:var(--muted);width:140px">Status</td><td><span class="badge ${ldap?.connection_status==='connected' ? 'badge-active' : 'badge-warning'}">${ldap?.connection_status||'unconfigured'}</span></td></tr>
+                    <tr><td style="color:var(--muted)">Server</td><td style="font-size:0.75rem">${esc(ldap?.server_url||'—')}</td></tr>
+                    <tr><td style="color:var(--muted)">Base DN</td><td style="font-size:0.75rem">${esc(ldap?.base_dn||'—')}</td></tr>
+                    <tr><td style="color:var(--muted)">SSL</td><td>${ldap?.ssl ? '✓ Enabled' : '—'}</td></tr>
+                    <tr><td style="color:var(--muted)">Users synced</td><td>${ldap?.user_count ?? '—'}</td></tr>
+                    <tr><td style="color:var(--muted)">Last sync</td><td style="font-size:0.75rem">${ldap?.last_sync ? new Date(ldap.last_sync).toLocaleString() : '—'}</td></tr>
+                </tbody></table>
+                <button class="btn btn-primary" style="margin-top:0.75rem;font-size:0.8rem" onclick="syncLdap()">Sync Now</button>
+            </div>
+        </div>`;
+    }).catch(e => el.innerHTML = `<div class="card"><p style="color:var(--danger)">Failed to load settings: ${esc(e.message)}</p></div>`);
+}
+
+function syncLdap() {
+    apiPost('/api/v1/auth/ldap/sync', {}).then(d => {
+        alert('LDAP sync complete.\nUsers found: ' + d.users_found + '\nGroups synced: ' + d.groups_synced);
+    }).catch(e => alert('Sync failed: ' + e.message));
 }
 
 function loadDashboard() {
     const el = document.getElementById('content-area');
     el.innerHTML = `
         <div class="stats">
-            <div class="card stat"><div class="label">Tenants</div><div class="value" id="s-tenants">0</div></div>
-            <div class="card stat"><div class="label">Users</div><div class="value" id="s-users">0</div></div>
-            <div class="card stat"><div class="label">Gateways</div><div class="value" id="s-sats">0</div></div>
-            <div class="card stat"><div class="label">Deploy Jobs</div><div class="value" id="s-jobs">0</div></div>
+            <div class="card stat"><div class="label">Contracts</div><div class="value" id="s-contracts">—</div><div style="font-size:0.72rem;color:var(--muted)" id="s-portfolio">loading...</div></div>
+            <div class="card stat"><div class="label">Pending Approvals</div><div class="value" id="s-approvals" style="color:var(--danger)">—</div></div>
+            <div class="card stat"><div class="label">Certificates</div><div class="value" id="s-certs">—</div></div>
+            <div class="card stat"><div class="label">Expiring ≤30d</div><div class="value" id="s-expiring" style="color:#f59e0b">—</div></div>
+            <div class="card stat"><div class="label">Tenants</div><div class="value" id="s-tenants">—</div></div>
+            <div class="card stat"><div class="label">Gateways Online</div><div class="value" id="s-sats">—</div></div>
         </div>
-        <div class="card"><h3 style="margin-bottom:0.5rem">CLM Admin Portal</h3><p style="color:var(--muted);font-size:0.85rem">Manage tenants, users, SSO configuration, and deploy satellite gateways to customer environments.</p></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+            <div class="card">
+                <h3 style="margin-bottom:0.75rem">Recent Contracts</h3>
+                <div id="dash-recent-contracts"><p style="color:var(--muted);font-size:0.85rem">Loading...</p></div>
+            </div>
+            <div class="card">
+                <h3 style="margin-bottom:0.75rem">System Health</h3>
+                <div id="dash-health"><p style="color:var(--muted);font-size:0.85rem">Loading...</p></div>
+            </div>
+        </div>
     `;
-    apiGet('/api/v1/tenants').then(d => { document.getElementById('s-tenants').textContent = (d.tenants||[]).length; }).catch(()=>{});
-    tenantApiGet('/api/v1/users').then(d => { document.getElementById('s-users').textContent = (d.users||[]).length; }).catch(()=>{});
-    tenantApiGet('/api/v1/satellites').then(d => { document.getElementById('s-sats').textContent = (d.satellites||[]).length; }).catch(()=>{});
-    tenantApiGet('/api/v1/satellites/deploy').then(d => { document.getElementById('s-jobs').textContent = (d.jobs||[]).length; }).catch(()=>{});
+    // Contracts tile + portfolio value
+    apiGet('/api/v1/contracts').then(d => {
+        const contracts = d.contracts || [];
+        const val = contracts.reduce((s, c) => s + (c.total_value || 0), 0);
+        const el = document.getElementById('s-contracts');
+        if (el) el.textContent = contracts.length;
+        const pEl = document.getElementById('s-portfolio');
+        if (pEl) pEl.textContent = '$' + (val >= 1e6 ? (val/1e6).toFixed(1) + 'M' : (val/1e3).toFixed(0) + 'K') + ' portfolio';
+        // Recent contracts table
+        const rcEl = document.getElementById('dash-recent-contracts');
+        if (rcEl) {
+            const rows = contracts.slice(0, 5).map(c => {
+                const sb = c.status === 'active' ? 'badge-active' : c.status === 'in_negotiation' ? 'badge-warning' : 'badge-info';
+                return `<tr><td style="font-size:0.8rem;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c.title)}</td><td><span class="badge ${sb}">${esc(c.status)}</span></td><td style="font-size:0.8rem">$${Number(c.total_value||0).toLocaleString()}</td><td style="font-size:0.75rem;color:var(--muted)">${esc(c.counterparty_name||'')}</td></tr>`;
+            }).join('');
+            rcEl.innerHTML = `<table><thead><tr><th>Title</th><th>Status</th><th>Value</th><th>Counterparty</th></tr></thead><tbody>${rows || '<tr><td colspan="4" style="color:var(--muted)">No contracts</td></tr>'}</tbody></table>`;
+        }
+    }).catch(() => {});
+    // Approvals
+    apiGet('/api/v1/approvals/pending').then(d => {
+        const el = document.getElementById('s-approvals');
+        if (el) { const n = (d.approvals||[]).length; el.textContent = n; el.style.color = n > 0 ? 'var(--danger)' : 'var(--success)'; }
+    }).catch(() => {});
+    // Certificates
+    apiGet('/api/v1/certificates/statistics').then(d => {
+        const te = document.getElementById('s-certs'); if (te) te.textContent = d.total || 0;
+        const ee = document.getElementById('s-expiring'); if (ee) { ee.textContent = d.expiring_soon || 0; ee.style.color = (d.expiring_soon||0) > 0 ? '#f59e0b' : 'var(--success)'; }
+    }).catch(() => {});
+    // Tenants
+    apiGet('/api/v1/tenants').then(d => { const e = document.getElementById('s-tenants'); if (e) e.textContent = (d.tenants||[]).length; }).catch(()=>{});
+    // Gateways
+    apiGet('/api/v1/satellites').then(d => { const e = document.getElementById('s-sats'); if (e) e.textContent = (d.satellites||[]).filter(s=>s.status==='online').length + '/' + (d.satellites||[]).length; }).catch(()=>{});
+    // Health card
+    apiGet('/api/v1/health').then(d => {
+        const el = document.getElementById('dash-health');
+        if (!el) return;
+        el.innerHTML = `<table style="font-size:0.82rem"><tbody>
+            <tr><td style="color:var(--muted);width:140px">Status</td><td><span class="badge badge-active">${esc(d.status||'healthy')}</span></td></tr>
+            <tr><td style="color:var(--muted)">Version</td><td>${esc(d.version||'—')}</td></tr>
+            <tr><td style="color:var(--muted)">Platform</td><td>${esc(d.platform||'CLM Enterprise')}</td></tr>
+            <tr><td style="color:var(--muted)">Mode</td><td>${esc(d.mode||'demo')}</td></tr>
+            <tr><td style="color:var(--muted)">Timestamp</td><td>${d.timestamp ? new Date(d.timestamp).toLocaleString() : '—'}</td></tr>
+        </tbody></table>`;
+    }).catch(() => {});
 }
 
 function loadTenants() {

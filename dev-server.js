@@ -6550,6 +6550,51 @@ function handleMockAPI(req, res) {
 
         if (tasks6to11Router && tasks6to11Router.handleTasks6to11API(req, res, pathname, parsed)) return true;
     if (platformSuiteRouter && platformSuiteRouter.handlePlatformSuiteAPI(req, res, pathname, parsed)) return true;
+
+    // ===== WEBSITE FIX ENDPOINTS (Dec 2026) =====
+
+    // CT Logs
+    if (pathname === '/api/v1/ct/logs') {
+        res.writeHead(200, {'Content-Type':'application/json'});
+        res.end(JSON.stringify({ct_logs:[
+            {id:'ct-001',domain:'*.enterprise.internal',issuer:'DigiCert TLS RSA SHA256 2020 CA1',log_name:'Google Argon2024',logged_at:new Date(Date.now()-86400000).toISOString(),cert_id:'cert-01',status:'valid',days_left:42},
+            {id:'ct-002',domain:'api-uat.enterprise.internal',issuer:"Let's Encrypt Authority X3",log_name:'Cloudflare Nimbus2024',logged_at:new Date(Date.now()-3600000).toISOString(),cert_id:'cert-02',status:'expiring',days_left:12},
+            {id:'ct-003',domain:'internal-mgmt.local',issuer:'Enterprise Private CA',log_name:'DigiCert Log Server',logged_at:new Date(Date.now()-7200000).toISOString(),cert_id:'cert-03',status:'valid',days_left:280}
+        ],total:3}));
+        return true;
+    }
+
+    // Discovery scans
+    if (pathname === '/api/v1/discovery/scans') {
+        res.writeHead(200, {'Content-Type':'application/json'});
+        res.end(JSON.stringify({scans:[
+            {id:'scan-001',cidr:'10.125.0.0/16',started_at:new Date(Date.now()-3600000).toISOString(),completed_at:new Date(Date.now()-3400000).toISOString(),hosts_scanned:256,certs_found:3,status:'completed'},
+            {id:'scan-002',cidr:'10.126.0.0/24',started_at:new Date(Date.now()-86400000).toISOString(),completed_at:new Date(Date.now()-86000000).toISOString(),hosts_scanned:254,certs_found:1,status:'completed'}
+        ],total:2}));
+        return true;
+    }
+
+    // Alert acknowledge
+    if (pathname.match(/^\/api\/v1\/alerts\/[^\/]+\/acknowledge$/) && req.method === 'POST') {
+        var alertId = pathname.split('/')[4];
+        res.writeHead(200, {'Content-Type':'application/json'});
+        res.end(JSON.stringify({acknowledged:true, alert_id:alertId, acknowledged_at:new Date().toISOString()}));
+        return true;
+    }
+
+    // Policy PATCH (toggle enabled)
+    if (pathname.match(/^\/api\/v1\/policies\/[^\/]+$/) && req.method === 'PATCH') {
+        var polId = pathname.split('/').pop();
+        var polBody = '';
+        req.on('data', function(c){polBody += c;});
+        req.on('end', function(){
+            var input = {}; try{input=JSON.parse(polBody);}catch(e){}
+            res.writeHead(200, {'Content-Type':'application/json'});
+            res.end(JSON.stringify({id:polId, enabled:input.enabled, name:input.name||polId, updated_at:new Date().toISOString()}));
+        });
+        return true;
+    }
+
     return false;
 }
 
